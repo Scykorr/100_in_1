@@ -1,0 +1,89 @@
+"""Проверки генерации паролей, истории и выгрузки."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+from export_xlsx import export_users_xlsx
+from password_gen import (
+    PasswordError,
+    contains_username_run,
+    count_alnum,
+    count_categories,
+    generate_password,
+    parse_length,
+    validate_password,
+)
+from storage import PasswordStore
+
+
+class PasswordRulesTest(unittest.TestCase):
+    def test_length_bounds(self) -> None:
+        with self.assertRaises(PasswordError):
+            parse_length(5)
+        self.assertEqual(parse_length("12"), 12)
+
+    def test_generated_passwords_meet_rules(self) -> None:
+        logins = ["ivanov", "petrov.a", "A1", "sidorova", "user_01"]
+        for login in logins:
+            for length in (6, 8, 12, 16):
+                password = generate_password(login, length)
+                validate_password(password, login, length)
+                self.assertEqual(len(password), length)
+                self.assertGreaterEqual(count_alnum(password), 6)
+                self.assertGreaterEqual(count_categories(password), 3)
+                self.assertFalse(contains_username_run(password, login))
+
+    def test_rejects_username_run(self) -> None:
+        with self.assertRaises(PasswordError):
+            validate_password("xxIvan99", "ivanov", 8)
+
+    def test_rejects_two_categories(self) -> None:
+        with self.assertRaises(PasswordError):
+            validate_password("abcdef", "login", 6)
+
+
+class StoreAndExportTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "data.json"
+        self.store = PasswordStore(self.path)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_history_delete_restores_previous_set(self) -> None:
+        user = self.store.add_user("Иванов Иван", "ivanov")
+        first = {user["id"]: generate_password("ivanov", 10)}
+        second = {user["id"]: generate_password("ivanov", 10)}
+        self.store.push_password_set(first, 10)
+        self.store.push_password_set(second, 10)
+        self.assertEqual(self.store.current_passwords()[user["id"]], second[user["id"]])
+        self.assertTrue(self.store.delete_current_set())
+        self.assertEqual(self.store.current_passwords()[user["id"]], first[user["id"]])
+        reloaded = PasswordStore(self.path)
+        self.assertEqual(reloaded.current_passwords()[user["id"]], first[user["id"]])
+
+    def test_export_three_columns(self) -> None:
+        user = self.store.add_user("Петрова Анна", "petrova")
+        password = generate_password("petrova", 9)
+        self.store.push_password_set({user["id"]: password}, 9)
+        out = Path(self.tmp.name) / "out.xlsx"
+        export_users_xlsx(out, self.store.rows_for_export())
+        sheet = load_workbook(out).active
+        self.assertEqual(
+            [sheet.cell(1, 1).value, sheet.cell(1, 2).value, sheet.cell(1, 3).value],
+            ["ФИО", "Логин пользователя", "Пароль"],
+        )
+        self.assertEqual(
+            [sheet.cell(2, 1).value, sheet.cell(2, 2).value, sheet.cell(2, 3).value],
+            ["Петрова Анна", "petrova", password],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
