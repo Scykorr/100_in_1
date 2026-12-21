@@ -97,6 +97,18 @@ class StoreAndExportTest(unittest.TestCase):
         self.assertEqual(reloaded.history[0]["created_at"], self.store.history[0]["created_at"])
         self.assertIn(self.store.history[0]["created_at"], reloaded.history_labels()[0])
 
+    def test_update_and_delete_user(self) -> None:
+        user = self.store.add_user("Иванов Иван", "ivanov")
+        self.store.push_password_set({user["id"]: generate_password("ivanov", 8)}, 8)
+        updated = self.store.update_user(user["id"], "Иванов Иван Петрович", "ivanov.i")
+        self.assertEqual(updated["fio"], "Иванов Иван Петрович")
+        self.assertEqual(updated["login"], "ivanov.i")
+        reloaded = PasswordStore(self.path)
+        self.assertEqual(reloaded.users[0]["login"], "ivanov.i")
+        reloaded.delete_user(user["id"])
+        self.assertEqual(reloaded.users, [])
+        self.assertEqual(reloaded.current_passwords(), {})
+
     def test_reminder_colors_by_age(self) -> None:
         changed = datetime(2026, 1, 10, 12, 0).astimezone()
         fresh = reminder_state(changed, 6, now=changed + timedelta(days=20))

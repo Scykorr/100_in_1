@@ -15,10 +15,17 @@ from password_gen import PasswordError, generate_password, parse_length
 from storage import PasswordStore, reminder_state
 
 
-class AddUserDialog(tk.Toplevel):
-    def __init__(self, master: tk.Tk) -> None:
+class UserDialog(tk.Toplevel):
+    def __init__(
+        self,
+        master: tk.Tk,
+        title: str = "Новый пользователь",
+        fio: str = "",
+        login: str = "",
+        accept_text: str = "Добавить",
+    ) -> None:
         super().__init__(master)
-        self.title("Новый пользователь")
+        self.title(title)
         self.resizable(False, False)
         self.result: tuple[str, str] | None = None
         self.transient(master)
@@ -28,19 +35,19 @@ class AddUserDialog(tk.Toplevel):
         frame.grid(row=0, column=0, sticky="nsew")
 
         ttk.Label(frame, text="ФИО").grid(row=0, column=0, sticky="w")
-        self.fio_var = tk.StringVar()
+        self.fio_var = tk.StringVar(value=fio)
         fio_entry = ttk.Entry(frame, textvariable=self.fio_var, width=42)
         fio_entry.grid(row=1, column=0, pady=(2, 10), sticky="ew")
 
         ttk.Label(frame, text="Логин пользователя").grid(row=2, column=0, sticky="w")
-        self.login_var = tk.StringVar()
+        self.login_var = tk.StringVar(value=login)
         login_entry = ttk.Entry(frame, textvariable=self.login_var, width=42)
         login_entry.grid(row=3, column=0, pady=(2, 12), sticky="ew")
 
         buttons = ttk.Frame(frame)
         buttons.grid(row=4, column=0, sticky="e")
         ttk.Button(buttons, text="Отмена", command=self.destroy).grid(row=0, column=0, padx=(0, 8))
-        ttk.Button(buttons, text="Добавить", command=self._accept).grid(row=0, column=1)
+        ttk.Button(buttons, text=accept_text, command=self._accept).grid(row=0, column=1)
 
         self.bind("<Return>", lambda _event: self._accept())
         self.protocol("WM_DELETE_WINDOW", self.destroy)
@@ -52,6 +59,116 @@ class AddUserDialog(tk.Toplevel):
     def _accept(self) -> None:
         self.result = (self.fio_var.get(), self.login_var.get())
         self.destroy()
+
+
+class UserGrid(ttk.Frame):
+    """Таблица с видимой сеткой: так видно, какая ячейка к какой строке относится."""
+
+    HEADERS = ("ФИО", "Логин пользователя", "Пароль")
+    WIDTHS = (4, 3, 3)
+
+    def __init__(self, master: tk.Misc) -> None:
+        super().__init__(master)
+        self.selected_id: str | None = None
+        self._rows: list[tuple[str, tuple[str, str, str]]] = []
+        self._on_edit = None
+
+        self.canvas = tk.Canvas(self, highlightthickness=1, highlightbackground="#64748B", bg="#CBD5E1")
+        self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.body = tk.Frame(self.canvas, bg="#CBD5E1")
+        self._window = self.canvas.create_window((0, 0), window=self.body, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scroll.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.scroll.pack(side="right", fill="y")
+
+        self.body.bind("<Configure>", self._sync_scroll)
+        self.canvas.bind("<Configure>", self._sync_width)
+        self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
+        self._draw_header()
+
+    def set_edit_handler(self, handler) -> None:
+        self._on_edit = handler
+
+    def set_rows(self, rows: list[tuple[str, tuple[str, str, str]]]) -> None:
+        self._rows = rows
+        if self.selected_id and all(user_id != self.selected_id for user_id, _values in rows):
+            self.selected_id = None
+        self._redraw()
+
+    def selection(self) -> str | None:
+        return self.selected_id
+
+    def _draw_header(self) -> None:
+        for column, title in enumerate(self.HEADERS):
+            cell = tk.Label(
+                self.body,
+                text=title,
+                bg="#1F4E79",
+                fg="white",
+                font=("Segoe UI", 10, "bold"),
+                relief="solid",
+                borderwidth=1,
+                padx=8,
+                pady=6,
+            )
+            cell.grid(row=0, column=column, sticky="nsew")
+            self.body.grid_columnconfigure(column, weight=self.WIDTHS[column])
+
+    def _redraw(self) -> None:
+        for child in self.body.grid_slaves():
+            if int(child.grid_info()["row"]) > 0:
+                child.destroy()
+        if not self._rows:
+            empty = tk.Label(
+                self.body,
+                text="Пользователей пока нет",
+                bg="white",
+                fg="#475569",
+                relief="solid",
+                borderwidth=1,
+                padx=8,
+                pady=10,
+            )
+            empty.grid(row=1, column=0, columnspan=3, sticky="nsew")
+            return
+        for index, (user_id, values) in enumerate(self._rows, start=1):
+            selected = user_id == self.selected_id
+            bg = "#DBEAFE" if selected else ("#FFFFFF" if index % 2 else "#F8FAFC")
+            for column, value in enumerate(values):
+                cell = tk.Label(
+                    self.body,
+                    text=value,
+                    bg=bg,
+                    fg="#0F172A",
+                    anchor="w",
+                    relief="solid",
+                    borderwidth=1,
+                    padx=8,
+                    pady=6,
+                )
+                cell.grid(row=index, column=column, sticky="nsew")
+                cell.bind("<Button-1>", lambda _event, uid=user_id: self._select(uid))
+                cell.bind("<Double-Button-1>", lambda _event, uid=user_id: self._edit(uid))
+
+    def _select(self, user_id: str) -> None:
+        self.selected_id = user_id
+        self._redraw()
+
+    def _edit(self, user_id: str) -> None:
+        self._select(user_id)
+        if self._on_edit:
+            self._on_edit()
+
+    def _sync_scroll(self, _event: object | None = None) -> None:
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _sync_width(self, event: tk.Event) -> None:
+        self.canvas.itemconfigure(self._window, width=event.width)
+
+    def _on_mousewheel(self, event: tk.Event) -> None:
+        if self.winfo_containing(event.x_root, event.y_root) is None:
+            return
+        self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
 
 class PasswordApp(tk.Tk):
@@ -67,6 +184,7 @@ class PasswordApp(tk.Tk):
         self.history_var = tk.StringVar()
         self.generated_var = tk.StringVar()
         self.status_var = tk.StringVar()
+        self.selected_id: str | None = None
         self._build()
         self.refresh()
         self.after(60_000, self._tick_reminder)
@@ -131,6 +249,9 @@ class PasswordApp(tk.Tk):
         ttk.Button(buttons, text="Добавить пользователя", command=self.add_user).pack(
             side="left", padx=(0, 6)
         )
+        ttk.Button(buttons, text="Изменить пользователя", command=self.edit_user).pack(
+            side="left", padx=(0, 6)
+        )
         ttk.Button(buttons, text="Удалить пользователя", command=self.delete_user).pack(
             side="left", padx=(0, 6)
         )
@@ -166,43 +287,26 @@ class PasswordApp(tk.Tk):
         self.history_box.pack(side="left", padx=(6, 0))
         self.history_box.bind("<<ComboboxSelected>>", self._on_history_selected)
 
-        table_frame = ttk.Frame(root)
-        table_frame.pack(fill="both", expand=True)
-        columns = ("fio", "login", "password")
-        self.tree = ttk.Treeview(
-            table_frame,
-            columns=columns,
-            show="headings",
-            selectmode="browse",
-        )
-        self.tree.heading("fio", text="ФИО")
-        self.tree.heading("login", text="Логин пользователя")
-        self.tree.heading("password", text="Пароль")
-        self.tree.column("fio", width=340, anchor="w")
-        self.tree.column("login", width=220, anchor="w")
-        self.tree.column("password", width=260, anchor="w")
-        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
+        ttk.Label(
+            root,
+            text="Строку можно выбрать щелчком. Двойной щелчок открывает изменение пользователя.",
+        ).pack(anchor="w", pady=(0, 4))
+        self.grid_table = UserGrid(root)
+        self.grid_table.pack(fill="both", expand=True)
+        self.grid_table.set_edit_handler(self.edit_user)
 
         ttk.Label(root, textvariable=self.status_var).pack(anchor="w", pady=(8, 0))
         self.bind("<F5>", lambda _event: self.rotate_all_passwords())
 
     def refresh(self) -> None:
-        for item in self.tree.get_children():
-            self.tree.delete(item)
         passwords = self.store.current_passwords()
         show = self.show_passwords.get()
+        rows = []
         for user in self.store.users:
             password = passwords.get(user["id"], "")
             shown = password if show or not password else "•" * len(password)
-            self.tree.insert(
-                "",
-                "end",
-                iid=user["id"],
-                values=(user["fio"], user["login"], shown),
-            )
+            rows.append((user["id"], (user["fio"], user["login"], shown)))
+        self.grid_table.set_rows(rows)
         self.status_var.set(self._status_text())
         self._refresh_dates_and_reminder()
 
@@ -265,13 +369,10 @@ class PasswordApp(tk.Tk):
         )
 
     def _selected_user_id(self) -> str | None:
-        selection = self.tree.selection()
-        if not selection:
-            return None
-        return selection[0]
+        return self.grid_table.selection()
 
     def add_user(self) -> None:
-        dialog = AddUserDialog(self)
+        dialog = UserDialog(self)
         self.wait_window(dialog)
         if not dialog.result:
             return
@@ -286,6 +387,42 @@ class PasswordApp(tk.Tk):
                 self.store.update_current_password(user["id"], password)
         except (ValueError, PasswordError) as exc:
             messagebox.showerror("Не удалось добавить", str(exc), parent=self)
+            return
+        self.grid_table.selected_id = user["id"]
+        self.refresh()
+
+    def edit_user(self) -> None:
+        user_id = self._selected_user_id()
+        if not user_id:
+            messagebox.showinfo(
+                "Изменение",
+                "Сначала выберите пользователя в таблице.",
+                parent=self,
+            )
+            return
+        user = self.store.find_user(user_id)
+        if not user:
+            return
+        dialog = UserDialog(
+            self,
+            title="Изменить пользователя",
+            fio=user["fio"],
+            login=user["login"],
+            accept_text="Сохранить",
+        )
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        fio, login = dialog.result
+        old_login = user["login"]
+        try:
+            updated = self.store.update_user(user_id, fio, login)
+            if self.store.history and updated["login"] != old_login:
+                length = parse_length(self.length_var.get())
+                password = generate_password(updated["login"], length)
+                self.store.update_current_password(user_id, password)
+        except (ValueError, PasswordError) as exc:
+            messagebox.showerror("Не удалось изменить", str(exc), parent=self)
             return
         self.refresh()
 
@@ -304,6 +441,7 @@ class PasswordApp(tk.Tk):
         ):
             return
         self.store.delete_user(user_id)
+        self.grid_table.selected_id = None
         self.refresh()
 
     def rotate_all_passwords(self) -> None:

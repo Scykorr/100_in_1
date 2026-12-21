@@ -192,6 +192,26 @@ class PasswordStore:
         self.save()
         return user
 
+    def update_user(self, user_id: str, fio: str, login: str) -> dict[str, str]:
+        fio = fio.strip()
+        login = login.strip()
+        if not fio:
+            raise ValueError("Укажите ФИО.")
+        if not login:
+            raise ValueError("Укажите логин пользователя.")
+        user = self.find_user(user_id)
+        if user is None:
+            raise ValueError("Пользователь не найден.")
+        if any(
+            other["id"] != user_id and other["login"].casefold() == login.casefold()
+            for other in self.users
+        ):
+            raise ValueError("Пользователь с таким логином уже есть.")
+        user["fio"] = fio
+        user["login"] = login
+        self.save()
+        return user
+
     def delete_user(self, user_id: str) -> None:
         before = len(self.users)
         self.users = [user for user in self.users if user["id"] != user_id]
