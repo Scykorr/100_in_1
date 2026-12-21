@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from export_xlsx import export_users_xlsx
 from password_gen import PasswordError, generate_password, parse_length
-from storage import PasswordStore
+from storage import PasswordStore, reminder_state
 
 
 class AddUserDialog(tk.Toplevel):
@@ -58,14 +58,18 @@ class PasswordApp(tk.Tk):
     def __init__(self, store: PasswordStore | None = None) -> None:
         super().__init__()
         self.title("Генератор паролей")
-        self.geometry("980x620")
-        self.minsize(860, 520)
+        self.geometry("1040x700")
+        self.minsize(920, 600)
         self.store = store or PasswordStore()
         self.show_passwords = tk.BooleanVar(value=True)
         self.length_var = tk.StringVar(value=str(self.store.password_length))
+        self.reminder_var = tk.StringVar(value=str(self.store.reminder_months))
+        self.history_var = tk.StringVar()
+        self.generated_var = tk.StringVar()
         self.status_var = tk.StringVar()
         self._build()
         self.refresh()
+        self.after(60_000, self._tick_reminder)
 
     def _build(self) -> None:
         root = ttk.Frame(self, padding=12)
@@ -91,12 +95,36 @@ class PasswordApp(tk.Tk):
         ttk.Label(controls, text="Длина пароля:").pack(side="left")
         length_entry = ttk.Entry(controls, textvariable=self.length_var, width=6)
         length_entry.pack(side="left", padx=(6, 16))
+        ttk.Label(controls, text="Напоминать о смене через, мес.:").pack(side="left")
+        reminder_entry = ttk.Entry(controls, textvariable=self.reminder_var, width=5)
+        reminder_entry.pack(side="left", padx=(6, 6))
+        ttk.Button(controls, text="Сохранить срок", command=self.save_reminder).pack(
+            side="left", padx=(0, 16)
+        )
         ttk.Checkbutton(
             controls,
             text="Показывать пароли",
             variable=self.show_passwords,
             command=self.refresh,
         ).pack(side="left")
+        reminder_entry.bind("<Return>", lambda _event: self.save_reminder())
+
+        self.reminder_label = tk.Label(
+            root,
+            text="",
+            anchor="w",
+            justify="left",
+            padx=10,
+            pady=8,
+            font=("Segoe UI", 10, "bold"),
+        )
+        self.reminder_label.pack(fill="x", pady=(0, 8))
+
+        ttk.Label(
+            root,
+            textvariable=self.generated_var,
+            font=("Segoe UI", 11, "bold"),
+        ).pack(anchor="w", pady=(0, 8))
 
         buttons = ttk.Frame(root)
         buttons.pack(fill="x", pady=(0, 8))
@@ -125,7 +153,18 @@ class PasswordApp(tk.Tk):
         ttk.Button(nav, text="Предыдущий набор", command=self.show_previous).pack(
             side="left", padx=(0, 6)
         )
-        ttk.Button(nav, text="Следующий набор", command=self.show_next).pack(side="left")
+        ttk.Button(nav, text="Следующий набор", command=self.show_next).pack(
+            side="left", padx=(0, 12)
+        )
+        ttk.Label(nav, text="Наборы и даты генерации:").pack(side="left")
+        self.history_box = ttk.Combobox(
+            nav,
+            textvariable=self.history_var,
+            state="readonly",
+            width=36,
+        )
+        self.history_box.pack(side="left", padx=(6, 0))
+        self.history_box.bind("<<ComboboxSelected>>", self._on_history_selected)
 
         table_frame = ttk.Frame(root)
         table_frame.pack(fill="both", expand=True)
@@ -165,6 +204,52 @@ class PasswordApp(tk.Tk):
                 values=(user["fio"], user["login"], shown),
             )
         self.status_var.set(self._status_text())
+        self._refresh_dates_and_reminder()
+
+    def _refresh_dates_and_reminder(self) -> None:
+        labels = self.store.history_labels()
+        self.history_box["values"] = labels
+        if labels and 0 <= self.store.current_index < len(labels):
+            self.history_var.set(labels[self.store.current_index])
+            created = (self.store.current_set() or {}).get("created_at", "")
+            self.generated_var.set(f"Дата генерации текущего набора: {created}")
+        else:
+            self.history_var.set("")
+            self.generated_var.set("Дата генерации текущего набора: набор ещё не создан")
+
+        state = reminder_state(self.store.latest_change_at(), self.store.reminder_months)
+        colors = {
+            "none": ("#1F2933", "#E5E7EB"),
+            "ok": ("#14532D", "#DCFCE7"),
+            "soon": ("#7C2D12", "#FEF3C7"),
+            "overdue": ("#7F1D1D", "#FECACA"),
+        }
+        fg, bg = colors.get(state["level"], colors["none"])
+        self.reminder_label.configure(text=state["text"], fg=fg, bg=bg)
+
+    def _tick_reminder(self) -> None:
+        if self.winfo_exists():
+            self._refresh_dates_and_reminder()
+            self.after(60_000, self._tick_reminder)
+
+    def _on_history_selected(self, _event: object | None = None) -> None:
+        labels = self.store.history_labels()
+        chosen = self.history_var.get()
+        if chosen not in labels:
+            return
+        self.store.current_index = labels.index(chosen)
+        self.store.save()
+        self.refresh()
+
+    def save_reminder(self) -> None:
+        try:
+            months = self.store.set_reminder_months(self.reminder_var.get())
+        except ValueError as exc:
+            messagebox.showerror("Срок напоминания", str(exc), parent=self)
+            self.reminder_var.set(str(self.store.reminder_months))
+            return
+        self.reminder_var.set(str(months))
+        self._refresh_dates_and_reminder()
 
     def _status_text(self) -> str:
         total_users = len(self.store.users)

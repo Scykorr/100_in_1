@@ -18,7 +18,9 @@ from password_gen import (
     parse_length,
     validate_password,
 )
-from storage import PasswordStore
+from datetime import datetime, timedelta
+
+from storage import PasswordStore, reminder_state
 
 
 class PasswordRulesTest(unittest.TestCase):
@@ -83,6 +85,27 @@ class StoreAndExportTest(unittest.TestCase):
             [sheet.cell(2, 1).value, sheet.cell(2, 2).value, sheet.cell(2, 3).value],
             ["Петрова Анна", "petrova", password],
         )
+
+    def test_generation_date_and_reminder_survive_reload(self) -> None:
+        user = self.store.add_user("Иванов Иван", "ivanov")
+        self.store.push_password_set({user["id"]: generate_password("ivanov", 8)}, 8)
+        self.assertEqual(self.store.reminder_months, 6)
+        self.assertTrue(self.store.history[0]["created_at"])
+        self.store.set_reminder_months(3)
+        reloaded = PasswordStore(self.path)
+        self.assertEqual(reloaded.reminder_months, 3)
+        self.assertEqual(reloaded.history[0]["created_at"], self.store.history[0]["created_at"])
+        self.assertIn(self.store.history[0]["created_at"], reloaded.history_labels()[0])
+
+    def test_reminder_colors_by_age(self) -> None:
+        changed = datetime(2026, 1, 10, 12, 0).astimezone()
+        fresh = reminder_state(changed, 6, now=changed + timedelta(days=20))
+        soon = reminder_state(changed, 6, now=changed + timedelta(days=160))
+        overdue = reminder_state(changed, 6, now=changed + timedelta(days=200))
+        self.assertEqual(fresh["level"], "ok")
+        self.assertEqual(soon["level"], "soon")
+        self.assertEqual(overdue["level"], "overdue")
+        self.assertGreater(overdue["days_passed"], 180)
 
 
 if __name__ == "__main__":
